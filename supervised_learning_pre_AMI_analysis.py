@@ -289,3 +289,57 @@ print(ci_df)
 ci_outfile = os.path.join(path, "preAMI_model_performance_bootstrap_CI_updated.csv")
 ci_df.to_csv(ci_outfile, index=False)
 print(f"\nSaved bootstrap CIs to: {ci_outfile}")
+
+# -----------------------------------------------------
+# 8. Pairwise AUROC p-values (Bootstrap)                
+# -----------------------------------------------------
+
+def bootstrap_auc_distribution(model, X_test, y_test, n_boot=1000, random_state=42):
+    """Generate bootstrap distribution of AUROC for a given model.
+    Returns a NumPy array of bootstrapped AUROC values.
+    """
+    rng = np.random.default_rng(random_state)
+    n = len(y_test)
+    auc_vals = []
+    X_np = X_test.to_numpy()
+    y_np = y_test.to_numpy()
+    for _ in range(n_boot):
+        idx = rng.integers(0, n, size=n)
+        X_b = X_np[idx]
+        y_b = y_np[idx]
+        # Ensure both classes present
+        if len(np.unique(y_b)) < 2:
+            continue
+        y_proba_b = model.predict_proba(X_b)
+        auc_b = roc_auc_score(y_b, y_proba_b, multi_class="ovr")
+        auc_vals.append(auc_b)
+    return np.array(auc_vals)
+
+# Compute pairwise p‑values using bootstrap distributions
+pairwise_rows = []
+model_names = list(best_models.keys())
+auc_distributions = {}
+for name in model_names:
+    print(f"\nGenerating AUROC bootstrap distribution for {name} ...")
+    auc_distributions[name] = bootstrap_auc_distribution(best_models[name], X_test_scaled_df, y_test, n_boot=2000)
+
+for i, name_i in enumerate(model_names):
+    for j, name_j in enumerate(model_names):
+        if i >= j:
+            continue
+        # Two‑sided p‑value: proportion of differences <= 0
+        diff = auc_distributions[name_i] - auc_distributions[name_j]
+        p_val = 2 * min(np.mean(diff <= 0), np.mean(diff >= 0))
+        pairwise_rows.append({
+            "Model_A": name_i,
+            "Model_B": name_j,
+            "AUROC_diff_mean": np.mean(diff),
+            "p_value": p_val,
+        })
+
+pairwise_df = pd.DataFrame(pairwise_rows)
+print("\nPairwise AUROC bootstrap p‑values:")
+print(pairwise_df)
+pairwise_outfile = os.path.join(path, "preAMI_model_auroc_pairwise_pvalues.csv")
+pairwise_df.to_csv(pairwise_outfile, index=False)
+print(f"\nSaved pairwise p‑values to: {pairwise_outfile}")
